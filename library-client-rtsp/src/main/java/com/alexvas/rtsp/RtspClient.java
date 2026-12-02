@@ -205,6 +205,13 @@ public class RtspClient {
          */
         public @Nullable String sessionDescription;
 
+        /**
+         * Raw SDP text from the DESCRIBE response, including the tracks which were not
+         * requested or are not supported (those are removed from videoTrack/audioTrack/
+         * applicationTrack). Null if the response had no SDP.
+         */
+        public @Nullable String sdp;
+
         public @Nullable VideoTrack videoTrack;
         public @Nullable AudioTrack audioTrack;
         public @Nullable ApplicationTrack applicationTrack;
@@ -471,9 +478,11 @@ public class RtspClient {
                 String content = readContentAsText(inputStream, contentLength);
                 if (debug)
                     Log.i(TAG_DEBUG, "" + content);
+                sdpInfo.sdp = content;
                 try {
                     List<Pair<String, String>> params = getDescribeParams(content);
                     sdpInfo = getSdpInfoFromDescribeParams(params);
+                    sdpInfo.sdp = content;
                     if (!requestVideo)
                         sdpInfo.videoTrack = null;
                     if (!requestAudio)
