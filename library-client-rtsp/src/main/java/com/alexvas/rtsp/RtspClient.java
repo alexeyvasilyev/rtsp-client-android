@@ -1454,8 +1454,9 @@ public class RtspClient {
 // a=framesize:96 1080-1920
 
     // Pair first - name, e.g. "a"; second - value, e.g "cliprect:0,0,1920,1080"
+    @VisibleForTesting
     @NonNull
-    private static List<Pair<String, String>> getDescribeParams(@NonNull String text) {
+    static List<Pair<String, String>> getDescribeParams(@NonNull String text) {
         ArrayList<Pair<String, String>> list = new ArrayList<>();
         String[] params = TextUtils.split(text, "\r\n");
         for (String param : params) {
@@ -1469,8 +1470,9 @@ public class RtspClient {
         return list;
     }
 
+    @VisibleForTesting
     @NonNull
-    private static SdpInfo getSdpInfoFromDescribeParams(@NonNull List<Pair<String, String>> params) {
+    static SdpInfo getSdpInfoFromDescribeParams(@NonNull List<Pair<String, String>> params) {
         SdpInfo sdpInfo = new SdpInfo();
 
         Track[] tracks = getTracksFromDescribeParams(params);
@@ -1498,14 +1500,18 @@ public class RtspClient {
             // mode=AAC-hbr
             ArrayList<Pair<String, String>> retParams = new ArrayList<>();
             for (String paramA: paramsA) {
-                paramA = paramA.trim();
-                // sprop-parameter-sets=Z0LAKIyNQDwBEvLAPCIRqA==,aM48gA==
-                int i = paramA.indexOf("=");
-                if (i != -1)
-                    retParams.add(
-                            Pair.create(
-                                    paramA.substring(0, i),
-                                    paramA.substring(i + 1)));
+                // Some servers (e.g. ArloStreamingEngine) miss ';' between params:
+                // "sprop-parameter-sets=Z2Q...,aO48sA== packetization-mode=1;"
+                // Values never contain whitespace, so split on it as well.
+                for (String token: paramA.trim().split("\\s+")) {
+                    // sprop-parameter-sets=Z0LAKIyNQDwBEvLAPCIRqA==,aM48gA==
+                    int i = token.indexOf("=");
+                    if (i > 0)
+                        retParams.add(
+                                Pair.create(
+                                        token.substring(0, i),
+                                        token.substring(i + 1)));
+                }
             }
             return retParams;
         } else {
@@ -1535,6 +1541,8 @@ public class RtspClient {
         List<Pair<String, String>> params = getSdpAParams(param);
         if (params != null) {
             for (Pair<String, String> pair: params) {
+              // A malformed parameter (e.g. bad base64) must not drop the whole SDP.
+              try {
                 switch (pair.first.toLowerCase()) {
                     case "sprop-sps" -> {
                         videoTrack.sps = getNalUnitFromSprop(pair.second);
@@ -1582,6 +1590,9 @@ public class RtspClient {
                         }
                     }
                 }
+              } catch (IllegalArgumentException e) {
+                Log.w(TAG, "Failed to parse video fmtp param \"" + pair.first + "=" + pair.second + "\"", e);
+              }
             }
         }
     }

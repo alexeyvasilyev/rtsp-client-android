@@ -9,7 +9,11 @@ kotlin {
 
 android {
 
-    compileSdkVersion 37
+    compileSdk {
+        version = release(37) {
+            minorApiLevel = 1
+        }
+    }
 
     defaultConfig {
         applicationId "com.alexvas.rtsp.demo"
@@ -55,7 +59,7 @@ dependencies {
 
     implementation project(':library-client-rtsp')
 
-    def compose_bom_version = '2026.09.00'
+    def compose_bom_version = '2026.12.00'
     implementation platform("androidx.compose:compose-bom:$compose_bom_version")
     implementation 'androidx.compose.ui:ui'
     implementation 'androidx.compose.ui:ui-tooling-preview'
