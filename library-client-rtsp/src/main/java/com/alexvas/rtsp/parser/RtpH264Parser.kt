@@ -8,6 +8,7 @@ import java.io.ByteArrayOutputStream
 class RtpH264Parser: RtpParser() {
 
     private var stream = ByteArrayOutputStream()
+    private var stapALogged = false
 
     override fun processRtpPacketAndGetNalUnit(data: ByteArray, length: Int, marker: Boolean): ByteArray? {
         if (DEBUG) Log.v(TAG, "processRtpPacketAndGetNalUnit(data.size=${data.size}, length=$length, marker=$marker)")
@@ -29,7 +30,18 @@ class RtpH264Parser: RtpParser() {
             Log.d(TAG, "\t\tNAL type: ${getH264NalUnitTypeString(nalType)}, pack flag: 0x${Integer.toHexString(packFlag).lowercase()}")
 
         when (nalType) {
-            VideoCodecUtils.NAL_STAP_A, VideoCodecUtils.NAL_STAP_B -> {
+            VideoCodecUtils.NAL_STAP_A -> {
+                // RFC 6184 5.7.1: [STAP-A header][size16][NAL][size16][NAL]...
+                // E.g. ArloStreamingEngine sends small P frames this way.
+                if (!stapALogged) {
+                    stapALogged = true
+                    Log.i(TAG, "H.264 STAP-A aggregation packets received")
+                }
+                nalUnit = processAggregationPacket(data, 1, length)
+                clearFragmentedBuffer()
+            }
+
+            VideoCodecUtils.NAL_STAP_B -> {
                 // Not supported
             }
 

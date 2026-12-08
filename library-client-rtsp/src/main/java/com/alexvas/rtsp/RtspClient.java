@@ -150,6 +150,13 @@ public class RtspClient {
     private static final boolean DEBUG = false;
     private static final byte[] EMPTY_ARRAY = new byte[0];
 
+    /** True if the buffer holds more NAL units after the first one (00 00 00 01 prefixed). */
+    @VisibleForTesting
+    static boolean hasNextNalUnit(@NonNull byte[] data) {
+        return data.length > 4 && VideoCodecUtils.INSTANCE.searchForNalUnitStart(
+                data, 4, data.length - 4, new AtomicInteger()) >= 0;
+    }
+
     public final static int RTSP_CAPABILITY_NONE          = 0;
     public final static int RTSP_CAPABILITY_OPTIONS       = 1 << 1;
     public final static int RTSP_CAPABILITY_DESCRIBE      = 1 << 2;
@@ -977,11 +984,24 @@ public class RtspClient {
                             break;
 
                         case VideoCodecUtils.NAL_AUD:
-                            nalUnitAud = nalUnit;
+                            // A whole access unit starting with AUD (e.g. from STAP-A) is a frame.
+                            if (hasNextNalUnit(nalUnit)) {
+                                listener.onRtspVideoNalUnitReceived(nalUnit, 0, nalUnit.length, header.getTimestampMsec());
+                                nalUnitSei = EMPTY_ARRAY;
+                                nalUnitAud = EMPTY_ARRAY;
+                            } else {
+                                nalUnitAud = nalUnit;
+                            }
                             break;
 
                         case VideoCodecUtils.NAL_SEI:
-                            nalUnitSei = nalUnit;
+                            if (hasNextNalUnit(nalUnit)) {
+                                listener.onRtspVideoNalUnitReceived(nalUnit, 0, nalUnit.length, header.getTimestampMsec());
+                                nalUnitSei = EMPTY_ARRAY;
+                                nalUnitAud = EMPTY_ARRAY;
+                            } else {
+                                nalUnitSei = nalUnit;
+                            }
                             break;
 
                         case VideoCodecUtils.NAL_IDR_SLICE:

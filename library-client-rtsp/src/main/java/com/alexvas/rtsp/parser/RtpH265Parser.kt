@@ -30,8 +30,10 @@ class RtpH265Parser: RtpParser() {
             clearFragmentedBuffer()
             if (DEBUG) Log.d(TAG, "Single NAL (${nalUnit.size})")
         } else if (nalType == RTP_PACKET_TYPE_AP) {
-            // TODO: Support AggregationPacket mode.
-            Log.e(TAG, "need to implement processAggregationPacket")
+            // RFC 7798 4.4.2: [PayloadHdr 2 bytes][size16][NAL][size16][NAL]...
+            // DONL fields are not expected (sprop-max-don-diff=0).
+            nalUnit = processAggregationPacket(data, 2, length)
+            clearFragmentedBuffer()
         } else if (nalType == RTP_PACKET_TYPE_FU) {
             nalUnit = processFragmentationUnitPacket(data, length, marker)
         } else {

@@ -1,5 +1,7 @@
 package com.alexvas.rtsp.parser
 
+import java.io.ByteArrayOutputStream
+
 abstract class RtpParser {
 
     abstract fun processRtpPacketAndGetNalUnit(data: ByteArray, length: Int, marker: Boolean): ByteArray?
@@ -29,11 +31,35 @@ abstract class RtpParser {
         fragmentedBufferLength = 0
     }
 
+    private companion object {
+        val NAL_PREFIX = byteArrayOf(0, 0, 0, 1)
+    }
+
     protected fun writeNalPrefix0001(buffer: ByteArray) {
         buffer[0] = 0x00
         buffer[1] = 0x00
         buffer[2] = 0x00
         buffer[3] = 0x01
+    }
+
+    /**
+     * Unpacks an aggregation packet (H.264 STAP-A, H.265 AP) where each NAL unit is preceded
+     * by its 16-bit size. Returns the NAL units with 00 00 00 01 prefixes, or null if the
+     * packet is malformed or empty.
+     */
+    protected fun processAggregationPacket(data: ByteArray, headerSize: Int, length: Int): ByteArray? {
+        val out = ByteArrayOutputStream(length + 16)
+        var pos = headerSize
+        while (pos + 2 <= length) {
+            val size = ((data[pos].toInt() and 0xFF) shl 8) or (data[pos + 1].toInt() and 0xFF)
+            pos += 2
+            if (size == 0 || pos + size > length)
+                return null
+            out.write(NAL_PREFIX)
+            out.write(data, pos, size)
+            pos += size
+        }
+        return if (out.size() > 0) out.toByteArray() else null
     }
 
     protected fun processSingleFramePacket(data: ByteArray, length: Int): ByteArray {

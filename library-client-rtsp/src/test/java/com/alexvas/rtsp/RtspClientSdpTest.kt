@@ -2,7 +2,9 @@ package com.alexvas.rtsp
 
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.util.Base64
 
@@ -141,6 +143,14 @@ class RtspClientSdpTest {
         assertEquals(RtspClient.AUDIO_CODEC_G711_ULAW, audio.audioCodec)
         assertEquals(8000, audio.sampleRateHz)
         assertEquals(1, audio.channels)
+    }
+
+    /** Access unit starting with AUD from STAP-A must be sent as a frame, not kept as prefix. */
+    @Test
+    fun hasNextNalUnit() {
+        fun bytes(vararg values: Int) = values.map { it.toByte() }.toByteArray()
+        assertFalse(RtspClient.hasNextNalUnit(bytes(0, 0, 0, 1, 0x09, 0xF0)))
+        assertTrue(RtspClient.hasNextNalUnit(bytes(0, 0, 0, 1, 0x09, 0xF0, 0, 0, 0, 1, 0x41, 0x9A)))
     }
 
     private fun <T> assertNotNull(value: T?): T {
