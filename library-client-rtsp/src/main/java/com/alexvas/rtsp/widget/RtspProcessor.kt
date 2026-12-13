@@ -1,5 +1,6 @@
 package com.alexvas.rtsp.widget
 
+import com.alexvas.rtsp.codec.VideoDecoderJpegSurfaceThread
 import android.annotation.SuppressLint
 import android.content.Context
 import android.media.MediaFormat
@@ -169,6 +170,7 @@ class RtspProcessor(
                     RtspClient.VIDEO_CODEC_H264 -> "H264"
                     RtspClient.VIDEO_CODEC_H265 -> "H265"
                     RtspClient.VIDEO_CODEC_AV1 -> "AV1"
+                    RtspClient.VIDEO_CODEC_JPEG -> "JPEG"
                     else -> null
                 }
                 audioCodec = when (sdpInfo.audioTrack?.audioCodec) {
@@ -187,6 +189,7 @@ class RtspProcessor(
                     RtspClient.VIDEO_CODEC_H264 -> videoMimeType = MediaFormat.MIMETYPE_VIDEO_AVC
                     RtspClient.VIDEO_CODEC_H265 -> videoMimeType = MediaFormat.MIMETYPE_VIDEO_HEVC
                     RtspClient.VIDEO_CODEC_AV1 -> videoMimeType = MediaFormat.MIMETYPE_VIDEO_AV1
+                    RtspClient.VIDEO_CODEC_JPEG -> videoMimeType = VideoDecoderJpegSurfaceThread.MIME_TYPE_MJPEG
                 }
                 val sps: ByteArray? = sdpInfo.videoTrack?.sps
                 val pps: ByteArray? = sdpInfo.videoTrack?.pps
@@ -194,13 +197,15 @@ class RtspProcessor(
                 @SuppressLint("UnsafeOptInUsageError")
                 if (sps != null && pps != null) {
                     val vps: ByteArray = sdpInfo.videoTrack?.vps ?: ByteArray(0)
-                    val data = ByteArray(sps.size + pps.size + vps.size)
+                    // H.265: VPS must precede SPS, otherwise the decoder drops SPS and PPS
+                    // referring to unknown VPS (e.g. Axis sends parameter sets only in SDP).
+                    val data = ByteArray(vps.size + sps.size + pps.size)
                     var offset = 0
+                    vps.copyInto(data, offset, 0, vps.size)
+                    offset += vps.size
                     sps.copyInto(data, offset, 0, sps.size)
                     offset += sps.size
                     pps.copyInto(data, offset, 0, pps.size)
-                    offset += pps.size
-                    vps.copyInto(data, offset, 0, vps.size)
                     videoFrameQueue.push(
                         FrameQueue.VideoFrame(
                             if (videoMimeType == MediaFormat.MIMETYPE_VIDEO_HEVC) VideoCodecType.H265 else VideoCodecType.H264,
@@ -267,6 +272,15 @@ class RtspProcessor(
 
         override fun onRtspVideoNalUnitReceived(data: ByteArray, offset: Int, length: Int, timestamp: Long) {
             if (DEBUG) Log.v(TAG, "onRtspVideoNalUnitReceived(data.size=${data.size}, length=$length, timestamp=$timestamp)")
+            // Unknown video codec
+            if (videoMimeType.isEmpty()) return
+            // Motion JPEG: every frame is a complete image
+            if (videoMimeType == VideoDecoderJpegSurfaceThread.MIME_TYPE_MJPEG) {
+                videoFrameQueue.push(FrameQueue.VideoFrame(VideoCodecType.JPEG, true, data, offset, length,
+                    timestamp, capturedTimestampMs = System.currentTimeMillis()))
+                dataListener?.onRtspDataVideoNalUnitReceived(data, offset, length, timestamp)
+                return
+            }
 
             val isH265 = videoMimeType == MediaFormat.MIMETYPE_VIDEO_HEVC
             val isAv1 = videoMimeType == MediaFormat.MIMETYPE_VIDEO_AV1

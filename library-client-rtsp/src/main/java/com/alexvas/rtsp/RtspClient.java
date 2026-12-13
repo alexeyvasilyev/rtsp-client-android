@@ -18,6 +18,7 @@ import com.alexvas.rtsp.parser.AudioParser;
 import com.alexvas.rtsp.parser.RtpAv1Parser;
 import com.alexvas.rtsp.parser.RtpH264Parser;
 import com.alexvas.rtsp.parser.RtpH265Parser;
+import com.alexvas.rtsp.parser.RtpJpegParser;
 import com.alexvas.rtsp.parser.RtpHeaderParser;
 import com.alexvas.rtsp.parser.RtpParser;
 import com.alexvas.rtsp.parser.RtpVideoPacketAssembler;
@@ -150,6 +151,27 @@ public class RtspClient {
     private static final boolean DEBUG = false;
     private static final byte[] EMPTY_ARRAY = new byte[0];
 
+    /**
+     * Maps H.265 NAL unit types to H.264 ones used for access unit assembling in readRtpData():
+     * SPS, PPS, AUD, SEI, IDR. H.265 VPS (32) is kept as is (H.264 types are 0-31).
+     * Other H.265 types return -1, e.g. RADL/RASL (6-9) must not be taken for H.264 SEI/SPS/PPS/AUD.
+     */
+    @VisibleForTesting
+    static byte getAccessUnitNalType(byte type, boolean isH265) {
+        if (!isH265)
+            return type;
+        return switch (type) {
+            case VideoCodecUtils.H265_NAL_VPS -> VideoCodecUtils.H265_NAL_VPS;
+            case VideoCodecUtils.H265_NAL_SPS -> VideoCodecUtils.NAL_SPS;
+            case VideoCodecUtils.H265_NAL_PPS -> VideoCodecUtils.NAL_PPS;
+            case VideoCodecUtils.H265_NAL_AUD -> VideoCodecUtils.NAL_AUD;
+            case VideoCodecUtils.H265_NAL_SEI_PREFIX -> VideoCodecUtils.NAL_SEI;
+            case VideoCodecUtils.H265_NAL_IDR_W_RADL,
+                 VideoCodecUtils.H265_NAL_IDR_N_LP -> VideoCodecUtils.NAL_IDR_SLICE;
+            default -> (byte) -1;
+        };
+    }
+
     /** True if the buffer holds more NAL units after the first one (00 00 00 01 prefixed). */
     @VisibleForTesting
     static boolean hasNextNalUnit(@NonNull byte[] data) {
@@ -252,6 +274,8 @@ public class RtspClient {
     public static final int VIDEO_CODEC_H264 = 0;
     public static final int VIDEO_CODEC_H265 = 1;
     public static final int VIDEO_CODEC_AV1 = 2;
+    /** Motion JPEG (RFC 2435), e.g. "a=rtpmap:26 JPEG/90000" or static payload type 26. Frames are complete JFIF images. */
+    public static final int VIDEO_CODEC_JPEG = 3;
 
     public static class VideoTrack extends Track {
         public int videoCodec = VIDEO_CODEC_H264;
@@ -864,6 +888,7 @@ public class RtspClient {
                 switch (sdpInfo.videoTrack.videoCodec) {
                     case VIDEO_CODEC_H265 -> new RtpH265Parser();
                     case VIDEO_CODEC_AV1 -> new RtpAv1Parser();
+                    case VIDEO_CODEC_JPEG -> new RtpJpegParser();
                     default -> new RtpH264Parser();
                 });
         final AudioParser audioParser = sdpInfo.audioTrack != null
@@ -876,6 +901,8 @@ public class RtspClient {
                 }
                 : null;
 
+        // H.265 only
+        byte[] nalUnitVps = (sdpInfo.videoTrack != null ? sdpInfo.videoTrack.vps : null);
         byte[] nalUnitSps = (sdpInfo.videoTrack != null ? sdpInfo.videoTrack.sps : null);
         byte[] nalUnitPps = (sdpInfo.videoTrack != null ? sdpInfo.videoTrack.pps : null);
         byte[] nalUnitSei = EMPTY_ARRAY;
@@ -959,28 +986,38 @@ public class RtspClient {
                     nalUnit = videoAssembler.process(header, data, header.payloadSize);
                 }
 
-                if (nalUnit != null && sdpInfo.videoTrack.videoCodec == VIDEO_CODEC_AV1) {
+                if (nalUnit != null && (sdpInfo.videoTrack.videoCodec == VIDEO_CODEC_AV1 ||
+                        sdpInfo.videoTrack.videoCodec == VIDEO_CODEC_JPEG)) {
+                    // JPEG: RtpJpegParser hands back one complete JFIF image per frame.
                     // AV1 has no NAL units / SPS-PPS-IDR concept. RtpAv1Parser already
                     // hands back one fully reassembled temporal unit (concatenated OBUs,
                     // including the sequence header OBU on keyframes), so just forward it.
                     listener.onRtspVideoNalUnitReceived(nalUnit, 0, nalUnit.length, header.getTimestampMsec());
                 } else if (nalUnit != null) {
                     boolean isH265 = sdpInfo.videoTrack.videoCodec == VIDEO_CODEC_H265;
-                    byte type = VideoCodecUtils.INSTANCE.getNalUnitType(nalUnit, 0, nalUnit.length, isH265);
+                    byte type = getAccessUnitNalType(
+                            VideoCodecUtils.INSTANCE.getNalUnitType(nalUnit, 0, nalUnit.length, isH265), isH265);
 //                  Log.i(TAG, "NAL u: " + VideoCodecUtils.INSTANCE.getH265NalUnitTypeString(type));
                     switch (type) {
+                        case VideoCodecUtils.H265_NAL_VPS:
                         case VideoCodecUtils.NAL_SPS:
-                            nalUnitSps = nalUnit;
-                            // Looks like there is NAL_IDR_SLICE as well. Send it now.
-                            if (nalUnit.length > VideoCodecUtils.MAX_NAL_SPS_SIZE)
-                                listener.onRtspVideoNalUnitReceived(nalUnit, 0, nalUnit.length, header.getTimestampMsec());
-                            break;
-
                         case VideoCodecUtils.NAL_PPS:
-                            nalUnitPps = nalUnit;
-                            // Looks like there is NAL_IDR_SLICE as well. Send it now.
-                            if (nalUnit.length > VideoCodecUtils.MAX_NAL_SPS_SIZE)
+                            if (nalUnit.length > VideoCodecUtils.MAX_NAL_SPS_SIZE) {
+                                // Looks like there is the whole access unit with IDR slice as well.
+                                // Send it now and do not keep it for the next IDR slice.
                                 listener.onRtspVideoNalUnitReceived(nalUnit, 0, nalUnit.length, header.getTimestampMsec());
+                                nalUnitVps = null;
+                                nalUnitSps = null;
+                                nalUnitPps = null;
+                                nalUnitSei = EMPTY_ARRAY;
+                                nalUnitAud = EMPTY_ARRAY;
+                            } else if (type == VideoCodecUtils.H265_NAL_VPS) {
+                                nalUnitVps = nalUnit;
+                            } else if (type == VideoCodecUtils.NAL_SPS) {
+                                nalUnitSps = nalUnit;
+                            } else {
+                                nalUnitPps = nalUnit;
+                            }
                             break;
 
                         case VideoCodecUtils.NAL_AUD:
@@ -1005,10 +1042,13 @@ public class RtspClient {
                             break;
 
                         case VideoCodecUtils.NAL_IDR_SLICE:
-                            // Combine IDR with SPS/PPS
+                            // Combine IDR with (VPS)/SPS/PPS. H.265 VPS must precede SPS.
                             if (nalUnitSps != null && nalUnitPps != null) {
-                                byte[] nalUnitSpsPpsIdr = new byte[nalUnitAud.length + nalUnitSps.length + nalUnitPps.length + nalUnitSei.length + nalUnit.length];
+                                byte[] vps = (isH265 && nalUnitVps != null) ? nalUnitVps : EMPTY_ARRAY;
+                                byte[] nalUnitSpsPpsIdr = new byte[vps.length + nalUnitAud.length + nalUnitSps.length + nalUnitPps.length + nalUnitSei.length + nalUnit.length];
                                 int offset = 0;
+                                System.arraycopy(vps, 0, nalUnitSpsPpsIdr, offset, vps.length);
+                                offset += vps.length;
                                 System.arraycopy(nalUnitSps, 0, nalUnitSpsPpsIdr, offset, nalUnitSps.length);
                                 offset += nalUnitSps.length;
                                 System.arraycopy(nalUnitPps, 0, nalUnitSpsPpsIdr, offset, nalUnitPps.length);
@@ -1021,6 +1061,7 @@ public class RtspClient {
                                 listener.onRtspVideoNalUnitReceived(nalUnitSpsPpsIdr, 0, nalUnitSpsPpsIdr.length, header.getTimestampMsec());
 //                              listener.onRtspVideoNalUnitReceived(nalUnitSppPpsIdr, 0, nalUnitSppPpsIdr.length, System.currentTimeMillis());
                                 // Send it only once
+                                nalUnitVps = null;
                                 nalUnitSps = null;
                                 nalUnitPps = null;
                                 nalUnitSei = EMPTY_ARRAY;
@@ -1332,7 +1373,10 @@ public class RtspClient {
                         try {
                             currentTrack.payloadType = (values.length > 3 ? Integer.parseInt(values[3]) : -1);
                             // Handle static PT that comes with no rtpmap
-                            if (currentTrack instanceof AudioTrack track) {
+                            if (currentTrack instanceof VideoTrack track) {
+                                if (currentTrack.payloadType == 26) // JPEG
+                                    track.videoCodec = VIDEO_CODEC_JPEG;
+                            } else if (currentTrack instanceof AudioTrack track) {
                                 switch (currentTrack.payloadType) {
                                     case 0 -> { // uLaw
                                         track.audioCodec = AUDIO_CODEC_G711_ULAW;
@@ -1395,6 +1439,7 @@ public class RtspClient {
                                             case "h264" -> ((VideoTrack) tracks[0]).videoCodec = VIDEO_CODEC_H264;
                                             case "h265" -> ((VideoTrack) tracks[0]).videoCodec = VIDEO_CODEC_H265;
                                             case "av1" -> ((VideoTrack) tracks[0]).videoCodec = VIDEO_CODEC_AV1;
+                                            case "jpeg" -> ((VideoTrack) tracks[0]).videoCodec = VIDEO_CODEC_JPEG;
                                             default -> Log.w(TAG, "Unknown video codec \"" + values[0] + "\"");
                                         }
                                         Log.i(TAG, "Video: " + values[0]);

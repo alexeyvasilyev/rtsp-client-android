@@ -1,5 +1,6 @@
 package com.alexvas.rtsp.widget
 
+import com.alexvas.rtsp.codec.VideoDecoderJpegSurfaceThread
 import android.content.Context
 import android.net.Uri
 import android.util.AttributeSet
@@ -32,7 +33,9 @@ open class RtspSurfaceView: SurfaceView {
                 videoDecoderType,
                 videoFrameRateStabilization,
             ->
-            VideoDecoderSurfaceThread(
+            if (videoMimeType == VideoDecoderJpegSurfaceThread.MIME_TYPE_MJPEG)
+                VideoDecoderJpegSurfaceThread(holder.surface, videoRotation, videoFrameQueue, videoDecoderListener)
+            else VideoDecoderSurfaceThread(
                 holder.surface,
                 videoMimeType,
                 surfaceWidth,

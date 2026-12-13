@@ -145,6 +145,31 @@ class RtspClientSdpTest {
         assertEquals(1, audio.channels)
     }
 
+    /** AXIS ONVIF "profile_1_jpeg" stream. */
+    @Test
+    fun jpegRtpmap() {
+        val info = parse(
+            "v=0",
+            "m=video 0 RTP/AVP 26",
+            "a=rtpmap:26 JPEG/90000",
+            "a=control:stream=0")
+
+        val video = assertNotNull(info.videoTrack)
+        assertEquals(RtspClient.VIDEO_CODEC_JPEG, video.videoCodec)
+        assertEquals(26, video.payloadType)
+        assertNull(video.sps)
+    }
+
+    @Test
+    fun staticPayloadTypeJpeg() {
+        val info = parse(
+            "v=0",
+            "m=video 0 RTP/AVP 26",
+            "a=control:trackID=1")
+
+        assertEquals(RtspClient.VIDEO_CODEC_JPEG, assertNotNull(info.videoTrack).videoCodec)
+    }
+
     /** Access unit starting with AUD from STAP-A must be sent as a frame, not kept as prefix. */
     @Test
     fun hasNextNalUnit() {
