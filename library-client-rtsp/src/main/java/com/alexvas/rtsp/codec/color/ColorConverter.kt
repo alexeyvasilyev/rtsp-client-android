@@ -49,25 +49,21 @@ internal class AndroidImageProxy(private val image: Image) : ImageProxy {
         image.close()
     }
 
-    override fun getCropRect(): Rect {
-        return image.cropRect
-    }
+    override val cropRect: Rect
+        get() = image.cropRect
 
     override fun setCropRect(rect: Rect?) {
         image.cropRect = rect
     }
 
-    override fun getFormat(): Int {
-        return image.format
-    }
+    override val format: Int
+        get() = image.format
 
-    override fun getHeight(): Int {
-        return image.height
-    }
+    override val height: Int
+        get() = image.height
 
-    override fun getWidth(): Int {
-        return image.width
-    }
+    override val width: Int
+        get() = image.width
 
     override fun getPlanes(): Array<ImageProxy.PlaneProxy> {
         @Suppress("UNCHECKED_CAST")
@@ -76,17 +72,14 @@ internal class AndroidImageProxy(private val image: Image) : ImageProxy {
 
     /** An [ImageProxy.PlaneProxy] which wraps around an [Image.Plane].  */
     private class AndroidPlaneProxy(private val mPlane: Image.Plane) : ImageProxy.PlaneProxy {
-        override fun getRowStride(): Int {
-            return mPlane.rowStride
-        }
+        override val rowStride: Int
+            get() = mPlane.rowStride
 
-        override fun getPixelStride(): Int {
-            return mPlane.pixelStride
-        }
+        override val pixelStride: Int
+            get() = mPlane.pixelStride
 
-        override fun getBuffer(): ByteBuffer {
-            return mPlane.buffer
-        }
+        override val buffer: ByteBuffer
+            get() = mPlane.buffer
     }
 
     override fun getImageInfo(): ImageInfo {
